@@ -39,6 +39,30 @@ jobs:
       - run: npm run build
       - name: Verify Docker build
         run: docker build --pull -t jaqra:ci .
+      - name: Trivy security gate and SBOM
+        shell: bash
+        run: |
+          set -euo pipefail
+          scanner=docker.io/aquasec/trivy@sha256:6fa071ef8daa2e58b90cbf1710bedca91adbb3bf98693533226f442035b836a6
+          work="$(mktemp -d)"
+          trap 'rm -rf -- "$work"' EXIT
+          docker save -o "$work/image.tar" jaqra:ci
+          docker pull "$scanner"
+          docker run --rm --cap-drop ALL --security-opt no-new-privileges \
+            --mount "type=bind,src=$work/image.tar,dst=/scan/image.tar,readonly" \
+            "$scanner" image --input /scan/image.tar --scanners vuln \
+            --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --timeout 10m
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            --mount "type=bind,src=$work/image.tar,dst=/scan/image.tar,readonly" \
+            "$scanner" image --input /scan/image.tar --format cyclonedx --timeout 5m > "$RUNNER_TEMP/jaqra-ci-sbom.json"
+          python3 -c 'import json,sys; b=json.load(open(sys.argv[1])); assert b["bomFormat"]=="CycloneDX" and b["components"]' "$RUNNER_TEMP/jaqra-ci-sbom.json"
+      - name: Store CI image SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: jaqra-ci-sbom
+          path: ${{ runner.temp }}/jaqra-ci-sbom.json
+          if-no-files-found: error
+          retention-days: 7
 
   publish:
     needs: verify
