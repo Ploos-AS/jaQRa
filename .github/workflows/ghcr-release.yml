@@ -47,6 +47,8 @@ jobs:
           work="$(mktemp -d)"
           trap 'rm -rf -- "$work"' EXIT
           docker save -o "$work/image.tar" jaqra:ci
+          # The scanner has no DAC override capability on the hosted runner.
+          chmod 0644 "$work/image.tar"
           docker pull "$scanner"
           docker run --rm --cap-drop ALL --security-opt no-new-privileges \
             --mount "type=bind,src=$work/image.tar,dst=/scan/image.tar,readonly" \
